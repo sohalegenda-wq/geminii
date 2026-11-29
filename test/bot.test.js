@@ -185,6 +185,7 @@ test("устойчивая очередь принимает дубликат о
 });
 for (const scenario of [
   "safe",
+  "plain",
   "blocked",
   "suspicious",
   "bad JSON",
@@ -196,11 +197,13 @@ for (const scenario of [
 ]) {
   test("полный цикл · " + scenario, async (t) => {
     const deliveries = [],
+      steps = [],
       models = [],
       s = new Storage();
     if (scenario === "rate") s.put("last", Date.now());
     t.mock.method(globalThis, "fetch", async (url, options) => {
       if (url.includes("googleapis.com")) {
+        steps.push("gemini");
         const ix = models.push(JSON.parse(options.body)) - 1;
         if (scenario === "quota") return new Response("", { status: 429 });
         const data = [
@@ -229,6 +232,7 @@ for (const scenario of [
       const body = isDoc
         ? Object.fromEntries(options.body)
         : JSON.parse(options.body);
+      steps.push(isDoc ? "document" : "message");
       deliveries.push(body);
       return Response.json({
         ok: !(scenario === "audit unavailable" && isDoc),
@@ -242,7 +246,7 @@ for (const scenario of [
       s,
       {
         from: { id: 1 },
-        text: (scenario === "check" ? "/check" : "/sim") + "\n" + raw,
+        text: scenario === "plain" ? raw : (scenario === "check" ? "/check" : "/sim") + "\n" + raw,
       },
       123,
       -5,
@@ -253,17 +257,19 @@ for (const scenario of [
       models.length,
       {
         safe: 3,
+        plain: 3,
         blocked: 1,
         suspicious: 1,
         "bad JSON": 1,
         quota: 1,
-        "audit unavailable": 0,
+        "audit unavailable": 1,
         check: 1,
         "invalid roster": 2,
         rate: 0,
       }[scenario],
     );
-    if (scenario === "safe") {
+    if (scenario === "plain") assert.deepEqual(steps.slice(0, 2), ["gemini", "document"]);
+    if (scenario === "safe" || scenario === "plain") {
       assert.equal(deliveries.at(-2).text, deliveries.at(-1).text);
       assert.match(deliveries.at(-1).text, /Итоговый счёт:/);
       assert.equal(deliveries.at(-1).chat_id, 1);

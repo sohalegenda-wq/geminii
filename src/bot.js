@@ -9,7 +9,7 @@ const sim = "Провести симуляцию",
 const notice =
   "Оригинал каждого принятого шаблона получит группа контроля. Для проверки и извлечения параметров текст передаётся Google Gemini. Отправляйте только игровые данные. Anti-Fraud снижает риск накруток, но может ошибаться.";
 const help =
-  "Отправьте /sim или /check и шаблон со следующей строки. Для длинного текста приложите TXT в UTF-8 до 128 КиБ с подписью /sim или /check. Можно нажать кнопку и ответить на сообщение бота.\n\n" +
+  "Отправьте шаблон матча обычным сообщением или файлом TXT в UTF-8 до 128 КиБ. Для одной проверки без симуляции используйте /check.\n\n" +
   notice;
 export const allowed = (env, id) =>
   String(env.ADMIN_IDS || "")
@@ -57,11 +57,14 @@ export async function processUpdate(env, storage, m, id, log) {
   }
   const cmd = /^\/(sim|check)(?:@[\w]+)?(?:\r?\n|[ \t]|$)/.exec(input);
   const reply = m.reply_to_message;
+  const plainTemplate = input !== info && !input.trimStart().startsWith("/") &&
+    (m.document || input.trim());
   const mode =
     cmd?.[1] ||
     (reply?.from?.is_bot &&
       reply.from.id === Number(env.BOT_TOKEN.split(":")[0]) &&
-      /^(SIM|CHECK) ·/.exec(reply.text)?.[1]?.toLowerCase());
+      /^(SIM|CHECK) ·/.exec(reply.text)?.[1]?.toLowerCase()) ||
+    (plainTemplate ? "sim" : undefined);
   if (!mode) return message(env, user, help, { reply_markup: menu });
   if (log == null) return message(env, user, unavailable);
   const now = Date.now();
@@ -82,8 +85,19 @@ export async function processUpdate(env, storage, m, id, log) {
   }
   const hash = await digest(original.bytes);
   const tag = "FTCL-" + String(id).padStart(5, "0");
-  let stage = "журналирование оригинала";
+  let stage = "проверка безопасности";
   try {
+    const limited = now - ((await storage.get("last")) || 0) < 30000;
+    let audit;
+    if (!limited) {
+      await storage.put("last", now);
+      // Keep the original in the control group even if Gemini fails.
+      audit = await inspect(env, original.text).then(
+        (result) => ({ result }),
+        (error) => ({ error }),
+      );
+    }
+    stage = "журналирование оригинала";
     await file(
       env,
       log,
@@ -101,7 +115,7 @@ export async function processUpdate(env, storage, m, id, log) {
       ].join("\n"),
     );
     stage = "проверка безопасности";
-    if (now - ((await storage.get("last")) || 0) < 30000) {
+    if (limited) {
       await message(
         env,
         log,
@@ -113,8 +127,8 @@ export async function processUpdate(env, storage, m, id, log) {
         "Оригинал зарегистрирован. Между проверками нужно подождать 30 секунд.",
       );
     }
-    await storage.put("last", now);
-    const a = await inspect(env, original.text);
+    if (audit.error) throw audit.error;
+    const a = audit.result;
     const report = [
       tag + " | Anti-Fraud",
       "Статус: " + a.status,
