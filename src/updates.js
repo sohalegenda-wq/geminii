@@ -10,8 +10,10 @@ export function invalidVariable(env, { webhook = true } = {}) {
     ["BOT_TOKEN", /^\d+:[\w-]+$/],
     ["GEMINI_API_KEY", /^[^\s]+$/],
     ["ADMIN_IDS", /^\s*[1-9]\d*(?:\s*,\s*[1-9]\d*)*\s*$/],
-    ...(webhook ? [["WEBHOOK_SECRET", /^[-\w]{32,256}$/]] : []),
-    ["GEMINI_MODEL", /^[a-zA-Z0-9.-]+$/],
+    ...(webhook ? [
+      ["WEBHOOK_SECRET", /^[-\w]{32,256}$/],
+      ["GEMINI_MODEL", /^[a-zA-Z0-9.-]+$/],
+    ] : []),
   ];
   for (const [name, pattern] of variables) {
     const value = env[name];

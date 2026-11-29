@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
-import { openPollingState, dispatchUpdate } from "./polling.js";
+import { openPollingState, createUpdateDispatcher } from "./polling.js";
 import { api } from "./telegram.js";
 import { invalidVariable } from "./updates.js";
 
@@ -12,6 +12,7 @@ if (invalid) {
 }
 
 const state = openPollingState(env.SQLITE_PATH || "ftcl.sqlite");
+const dispatch = createUpdateDispatcher(env, state);
 let ready = false;
 createServer((req, res) => {
   if (req.method !== "GET" || !["/", "/healthz"].includes(req.url)) {
@@ -41,15 +42,11 @@ while (true) {
     ready = true;
     for (const update of updates) {
       if (!Number.isSafeInteger(update?.update_id)) continue;
-      // Claim before processing so a restart cannot replay a started simulation.
+      // Advance the cursor before dispatching to avoid replaying group messages.
       const next = { next: update.update_id + 1, time: Date.now() };
       state.put(cursorKey, next);
       cursor = next;
-      try {
-        await dispatchUpdate(env, state, update);
-      } catch {
-        console.error("Не удалось обработать обновление Telegram:", update.update_id);
-      }
+      dispatch(update);
     }
   } catch {
     ready = false;
