@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { processUpdate } from "./bot.js";
+import { chatWithGemini } from "./gemini-chat.js";
 import { logKey, manageLog, routeUpdate } from "./updates.js";
 
 export function openPollingState(path) {
@@ -31,9 +31,5 @@ export async function dispatchUpdate(env, state, update) {
   const { m, command } = route;
   if (command) return manageLog(env, state, m, command);
 
-  const userStorage = {
-    get: (key) => state.get(`user:${m.from.id}:${key}`),
-    put: (key, value) => state.put(`user:${m.from.id}:${key}`, value),
-  };
-  return processUpdate(env, userStorage, m, update.update_id, state.get(logKey));
+  return chatWithGemini(env, state, update, state.get(logKey));
 }

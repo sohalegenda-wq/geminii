@@ -35,7 +35,7 @@ export async function manageLog(env, storage, m, command) {
     case "status": {
       const log = await storage.get(logKey);
       return message(env, chat, log == null
-        ? "Бот работает. Группа контроля не подключена. Симуляции недоступны."
+        ? "Бот работает. Группа контроля не подключена."
         : "Бот работает. Группа контроля подключена: " + log);
     }
     case "removelog": {
