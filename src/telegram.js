@@ -1,4 +1,4 @@
-export async function api(env, method, body) {
+export async function api(env, method, body, timeoutMs = 18000) {
   const form = body instanceof FormData;
   const r = await fetch(
     "https://api.telegram.org/bot" + env.BOT_TOKEN + "/" + method,
@@ -6,7 +6,7 @@ export async function api(env, method, body) {
       method: "POST",
       headers: form ? {} : { "content-type": "application/json" },
       body: form ? body : JSON.stringify(body),
-      signal: AbortSignal.timeout(18000),
+      signal: AbortSignal.timeout(timeoutMs),
     },
   );
   const j = await r.json();

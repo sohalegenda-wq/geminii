@@ -1,5 +1,8 @@
-import { api, file, message } from "./telegram.js";
+import { api, message } from "./telegram.js";
 import { allowed, processUpdate } from "./bot.js";
+import {
+  controlCommand, invalidVariable, logKey, manageLog, routeUpdate,
+} from "./updates.js";
 
 const response = (text, status = 200, headers = {}) =>
   new Response(text, {
@@ -25,73 +28,7 @@ async function equal(a, b) {
   for (let i = 0; i < 32; i++) diff |= left[i] ^ right[i];
   return diff === 0;
 }
-const logKey = "logChatId";
 const settings = (env) => env.INBOX.get(env.INBOX.idFromName("settings"));
-const controlCommand = (text) =>
-  /^\/(setlog|removelog|chatid|status)(?:@([\w]+))?$/i.exec(text?.trim() ?? "");
-
-function invalidVariable(env) {
-  const variables = [
-    ["BOT_TOKEN", /^\d+:[\w-]+$/],
-    ["GEMINI_API_KEY", /^[^\s]+$/],
-    ["ADMIN_IDS", /^\s*[1-9]\d*(?:\s*,\s*[1-9]\d*)*\s*$/],
-    ["WEBHOOK_SECRET", /^[-\w]{32,256}$/],
-    ["GEMINI_MODEL", /^[a-zA-Z0-9.-]+$/],
-  ];
-  for (const [name, pattern] of variables) {
-    const value = env[name];
-    if (!value && name === "GEMINI_MODEL") continue;
-    if (typeof value !== "string" || !value.trim())
-      return "Не задана переменная " + name;
-    if (!pattern.test(value)) return "Некорректная переменная " + name;
-  }
-}
-
-async function manageLog(env, storage, m, command) {
-  const [, name, username] = command;
-  const chat = m.chat.id;
-  if (username) {
-    const bot = await api(env, "getMe", {});
-    if (username.toLowerCase() !== bot.username?.toLowerCase()) return;
-  }
-  switch (name.toLowerCase()) {
-    case "chatid":
-      return message(env, chat, "ID текущего чата: " + chat);
-    case "status": {
-      const log = await storage.get(logKey);
-      return message(env, chat, log == null
-        ? "Бот работает. Группа контроля не подключена. Симуляции недоступны."
-        : "Бот работает. Группа контроля подключена: " + log);
-    }
-    case "removelog": {
-      const removed = await storage.delete(logKey);
-      return message(env, chat, removed
-        ? "Группа контроля отключена"
-        : "Группа контроля не подключена");
-    }
-    case "setlog":
-      if (!["group", "supergroup"].includes(m.chat.type))
-        return message(env, chat, "Отправьте /setlog в группе контроля.");
-      try {
-        await message(env, chat, "Проверка отправки сообщений SIM FTCL-3.");
-        await file(
-          env,
-          chat,
-          "Проверка отправки документов SIM FTCL-3.",
-          "ftcl-check.txt",
-          "Проверка документов",
-        );
-      } catch {
-        const error =
-          "Группа не подключена. Разрешите боту отправлять сообщения и документы и повторите /setlog.";
-        return message(env, chat, error).catch(() =>
-          message(env, m.from.id, error).catch(() => {}),
-        );
-      }
-      await storage.put(logKey, chat);
-      return message(env, chat, "Группа контроля успешно подключена");
-  }
-}
 
 async function installWebhook(req, env, url) {
   if (url.protocol !== "https:")
@@ -164,27 +101,10 @@ export default {
         ))
       )
         return response("Не удалось подтвердить секрет webhook Telegram.", 403);
-      const u = await req.json(),
-        m = u.message;
-      if (
-        !Number.isSafeInteger(u.update_id) ||
-        !Number.isSafeInteger(m?.from?.id) ||
-        !Number.isSafeInteger(m.chat?.id) ||
-        m.from.is_bot ||
-        m.sender_chat
-      )
-        return response("OK");
-
-      const command = controlCommand(m.text);
-      const privateChat = m.chat.type === "private" && m.from.id === m.chat.id;
-      const group = ["group", "supergroup"].includes(m.chat.type);
-      if (command) {
-        if (!(group || privateChat)) return response("OK");
-        if (!allowed(env, m.from.id)) return response("OK");
-      } else if (!privateChat || !(m.text || m.document)) {
-        return response("OK");
-      }
-
+      const u = await req.json();
+      const route = routeUpdate(env, u);
+      if (!route) return response("OK");
+      const { m, command } = route;
       const stub = command
         ? settings(env)
         : env.INBOX.get(env.INBOX.idFromName(String(m.from.id)));

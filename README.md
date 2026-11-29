@@ -2,6 +2,15 @@
 
 Русскоязычный Telegram-бот для виртуальных футбольных лиг. Принимает шаблон матча в личном чате, регистрирует оригинал в группе контроля и выдаёт протокол с проверяемым счётом.
 
+## Render Web Service без вебхука
+
+1. В [Render](https://dashboard.render.com/select-repo?type=web) создайте **Web Service** из репозитория `geminii`, ветка `main`. Выберите **Node** и нужный тариф.
+2. Укажите **Build Command** `npm install` и **Start Command** `npm start`. Порт Render передаёт через `PORT`. Для проверки состояния можно указать **Health Check Path** `/healthz`.
+3. В **Environment Variables** добавьте `BOT_TOKEN`, `GEMINI_API_KEY` и `ADMIN_IDS`. При необходимости задайте `GEMINI_MODEL`.
+4. После запуска отправьте `/start` в личке с ботом и `/setlog` в группе контроля. При запуске сервис снимает текущий вебхук этого бота без очистки ожидающих сообщений. Используйте один экземпляр сервиса на токен.
+
+Render Free усыпляет сервис после 15 минут без входящих HTTP-запросов. Сообщения Telegram сами сервис не будят. Откройте выданный Render адрес, чтобы разбудить сервис. Файл SQLite на бесплатном тарифе может исчезнуть при засыпании, перезапуске или деплое. После этого снова отправьте `/setlog`. Если у сервиса есть постоянный диск, задайте `SQLITE_PATH` с полным путём к файлу на этом диске. [Ограничения Render Free](https://render.com/docs/free#free-web-services)
+
 ## Запуск из панели Cloudflare
 
 1. В **Workers & Pages → Create application → Import a repository** подключите GitHub. Разрешите Cloudflare доступ к репозиторию.
