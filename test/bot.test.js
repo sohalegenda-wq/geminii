@@ -108,6 +108,53 @@ test("страница установки и защита запросов", asy
     "https://unit.test/telegram",
   );
 });
+test("установка webhook с заголовками формы Safari и отдельными ошибками", async (t) => {
+  let telegramOk = true;
+  const api = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ ok: telegramOk, result: telegramOk }),
+  );
+  const url = "https://unit.test/setup";
+  const page = await worker.fetch(new Request(url), env);
+  assert.equal(page.headers.get("referrer-policy"), "same-origin");
+  assert.match(await page.text(), /method="post" action="\/setup"/);
+  const submit = (headers, body = new URLSearchParams({ secret: env.WEBHOOK_SECRET }), target = url) =>
+    worker.fetch(new Request(target, { method: "POST", headers, body }), env);
+
+  for (const headers of [
+    { referer: url },
+    { origin: "null", referer: url },
+    { origin: "null", "sec-fetch-site": "same-origin" },
+    { origin: "https://unit.test", "content-type": "application/x-www-form-urlencoded; charset=UTF-8" },
+  ]) {
+    const result = await submit(headers);
+    assert.equal(result.status, 200, await result.text());
+  }
+  const trusted = { origin: "https://unit.test" };
+  for (const [headers, body, target, status, error] of [
+    [trusted, undefined, "http://unit.test/setup", 403, /HTTPS/],
+    [{ origin: "https://other.test", referer: url }, undefined, url, 403, /только со страницы/],
+    [{ origin: "null", "sec-fetch-site": "cross-site" }, undefined, url, 403, /только со страницы/],
+    [{ referer: "https://sub.unit.test/setup" }, undefined, url, 403, /только со страницы/],
+    [{ origin: "null" }, undefined, url, 403, /подтвердить источник/],
+    [{}, undefined, url, 403, /подтвердить источник/],
+    [{ ...trusted, "content-type": "application/x-www-form-urlencoded-extra" }, undefined, url, 415, /формат формы/],
+    [trusted, new URLSearchParams(), url, 400, /Введите WEBHOOK_SECRET/],
+    [trusted, new URLSearchParams([["secret", "wrong"], ["secret", env.WEBHOOK_SECRET]]), url, 400, /одно поле/],
+    [{ origin: "null", referer: url }, new URLSearchParams({ secret: "wrong" }), url, 403, /не совпадает/],
+  ]) {
+    const result = await submit(headers, body, target);
+    assert.equal(result.status, status);
+    const text = await result.text();
+    assert.match(text, error);
+    assert.equal(text.includes(env.WEBHOOK_SECRET), false);
+  }
+  assert.equal(api.mock.callCount(), 4);
+  telegramOk = false;
+  const result = await submit(trusted);
+  assert.equal(result.status, 502);
+  assert.match(await result.text(), /Telegram не подтвердил/);
+});
+
 test("устойчивая очередь принимает дубликат один раз", async (t) => {
   t.mock.method(globalThis, "fetch", async () =>
     Response.json({ ok: true, result: true }),
