@@ -8,7 +8,6 @@ const env = {
   BOT_TOKEN: "10:test",
   GEMINI_API_KEY: "example",
   ADMIN_IDS: "4",
-  LOG_CHAT_ID: "-5",
   WEBHOOK_SECRET: "x".repeat(32),
 };
 const safe = {
@@ -114,7 +113,10 @@ test("устойчивая очередь принимает дубликат о
     Response.json({ ok: true, result: true }),
   );
   const s = new Storage(),
-    box = new Inbox({ storage: s }, env);
+    box = new Inbox({ storage: s }, {
+      ...env,
+      INBOX: { idFromName: (name) => name, get: () => ({ fetch: () => Response.json(null) }) },
+    });
   const submit = () =>
     box.fetch(
       new Request("https://inbox", {
@@ -196,6 +198,7 @@ for (const scenario of [
         text: (scenario === "check" ? "/check" : "/sim") + "\n" + raw,
       },
       123,
+      -5,
     );
     assert.equal(await deliveries[0].document.text(), raw);
     assert.equal(deliveries[0].chat_id, "-5");
@@ -221,3 +224,112 @@ for (const scenario of [
       assert.ok(deliveries.every((d) => !d.text?.includes("Итоговый счёт:")));
   });
 }
+
+test("диагностика называет переменную и скрывает её значение", async () => {
+  for (const [name, value, expected] of [
+    ["BOT_TOKEN", undefined, "Не задана"],
+    ["GEMINI_API_KEY", "", "Не задана"],
+    ["ADMIN_IDS", "private-value", "Некорректная"],
+    ["WEBHOOK_SECRET", "private-value", "Некорректная"],
+    ["GEMINI_MODEL", "private/value", "Некорректная"],
+  ]) {
+    const result = await worker.fetch(new Request("https://unit.test/telegram", {
+      method: "POST",
+    }), { ...env, [name]: value });
+    assert.equal(result.status, 503);
+    assert.equal(await result.text(), expected + " переменная " + name);
+  }
+});
+
+test("подключение и отключение группы через webhook и общие настройки", async (t) => {
+  const stores = new Map();
+  const deliveries = [];
+  let failDocuments = false;
+  const context = {
+    ...env,
+    INBOX: {
+      idFromName: (name) => name,
+      get(name) {
+        return {
+          fetch: (url, options) => inbox(name).fetch(new Request(url, options)),
+        };
+      },
+    },
+  };
+  function inbox(name) {
+    if (!stores.has(name)) stores.set(name, new Storage());
+    return new Inbox({ storage: stores.get(name) }, context);
+  }
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.ok(url.startsWith("https://api.telegram.org/"));
+    if (url.endsWith("/getMe"))
+      return Response.json({ ok: true, result: { username: "ftcl_test_bot" } });
+    const isDoc = options.body instanceof FormData;
+    deliveries.push(isDoc ? Object.fromEntries(options.body) : JSON.parse(options.body));
+    return Response.json({ ok: !(isDoc && failDocuments), result: true });
+  });
+  let id = 0;
+  const group = { id: -21, type: "group" };
+  const supergroup = { id: -10021, type: "supergroup" };
+  const personal = { id: 4, type: "private" };
+  const player = { id: 7, type: "private" };
+  async function submit(text, chat, user = 4) {
+    const result = await worker.fetch(new Request("https://unit.test/telegram", {
+      method: "POST",
+      headers: { "x-telegram-bot-api-secret-token": env.WEBHOOK_SECRET },
+      body: JSON.stringify({ update_id: ++id, message: { text, chat, from: { id: user } } }),
+    }), context);
+    assert.equal(result.status, 200);
+  }
+
+  await submit("/status", personal);
+  await inbox("settings").alarm();
+  assert.match(deliveries.at(-1).text, /Группа контроля не подключена/);
+
+  await submit("/sim\n" + template, player, 7);
+  await inbox("7").alarm();
+  assert.match(deliveries.at(-1).text, /Группа контроля не подключена/);
+
+  const before = deliveries.length;
+  await submit("/setlog", group, 7);
+  await submit("/sim\n" + template, group);
+  await inbox("settings").alarm();
+  assert.equal(deliveries.length, before);
+  await submit("/setlog", personal);
+  await inbox("settings").alarm();
+  assert.match(deliveries.at(-1).text, /Отправьте \/setlog в группе/);
+
+  await submit("/setlog", group);
+  await inbox("settings").alarm();
+  assert.equal(deliveries.at(-2).chat_id, "-21");
+  assert.equal(deliveries.at(-2).document.name, "ftcl-check.txt");
+  assert.equal(deliveries.at(-1).text, "Группа контроля успешно подключена");
+
+  failDocuments = true;
+  await submit("/setlog@ftcl_test_bot", supergroup);
+  await inbox("settings").alarm();
+  assert.match(deliveries.at(-1).text, /Группа не подключена/);
+  await submit("/status", personal);
+  await inbox("settings").alarm();
+  assert.match(deliveries.at(-1).text, /подключена: -21$/);
+
+  failDocuments = false;
+  await submit("/setlog@FTCL_TEST_BOT", supergroup);
+  await inbox("settings").alarm();
+  assert.equal(deliveries.at(-1).chat_id, -10021);
+  assert.equal(deliveries.at(-1).text, "Группа контроля успешно подключена");
+
+  await submit("/chatid", supergroup);
+  await inbox("settings").alarm();
+  assert.equal(deliveries.at(-1).text, "ID текущего чата: -10021");
+  await submit("/admin", personal);
+  await inbox("4").alarm();
+  assert.match(deliveries.at(-1).text, /Группа контроля: -10021/);
+
+  await submit("/removelog", personal);
+  await inbox("settings").alarm();
+  assert.equal(deliveries.at(-1).text, "Группа контроля отключена");
+  await submit("/check\n" + template, player, 7);
+  await inbox("7").alarm();
+  assert.match(deliveries.at(-1).text, /Группа контроля не подключена/);
+});

@@ -1,5 +1,5 @@
-import { api, message } from "./telegram.js";
-import { processUpdate } from "./bot.js";
+import { api, file, message } from "./telegram.js";
+import { allowed, processUpdate } from "./bot.js";
 
 const response = (text, status = 200, headers = {}) =>
   new Response(text, {
@@ -24,6 +24,74 @@ async function equal(a, b) {
   for (let i = 0; i < 32; i++) diff |= left[i] ^ right[i];
   return diff === 0;
 }
+const logKey = "logChatId";
+const settings = (env) => env.INBOX.get(env.INBOX.idFromName("settings"));
+const controlCommand = (text) =>
+  /^\/(setlog|removelog|chatid|status)(?:@([\w]+))?$/i.exec(text?.trim() ?? "");
+
+function invalidVariable(env) {
+  const variables = [
+    ["BOT_TOKEN", /^\d+:[\w-]+$/],
+    ["GEMINI_API_KEY", /^[^\s]+$/],
+    ["ADMIN_IDS", /^\s*[1-9]\d*(?:\s*,\s*[1-9]\d*)*\s*$/],
+    ["WEBHOOK_SECRET", /^[-\w]{32,256}$/],
+    ["GEMINI_MODEL", /^[a-zA-Z0-9.-]+$/],
+  ];
+  for (const [name, pattern] of variables) {
+    const value = env[name];
+    if (!value && name === "GEMINI_MODEL") continue;
+    if (typeof value !== "string" || !value.trim())
+      return "Не задана переменная " + name;
+    if (!pattern.test(value)) return "Некорректная переменная " + name;
+  }
+}
+
+async function manageLog(env, storage, m, command) {
+  const [, name, username] = command;
+  const chat = m.chat.id;
+  if (username) {
+    const bot = await api(env, "getMe", {});
+    if (username.toLowerCase() !== bot.username?.toLowerCase()) return;
+  }
+  switch (name.toLowerCase()) {
+    case "chatid":
+      return message(env, chat, "ID текущего чата: " + chat);
+    case "status": {
+      const log = await storage.get(logKey);
+      return message(env, chat, log == null
+        ? "Бот работает. Группа контроля не подключена. Симуляции недоступны."
+        : "Бот работает. Группа контроля подключена: " + log);
+    }
+    case "removelog": {
+      const removed = await storage.delete(logKey);
+      return message(env, chat, removed
+        ? "Группа контроля отключена"
+        : "Группа контроля не подключена");
+    }
+    case "setlog":
+      if (!["group", "supergroup"].includes(m.chat.type))
+        return message(env, chat, "Отправьте /setlog в группе контроля.");
+      try {
+        await message(env, chat, "Проверка отправки сообщений SIM FTCL-3.");
+        await file(
+          env,
+          chat,
+          "Проверка отправки документов SIM FTCL-3.",
+          "ftcl-check.txt",
+          "Проверка документов",
+        );
+      } catch {
+        const error =
+          "Группа не подключена. Разрешите боту отправлять сообщения и документы и повторите /setlog.";
+        return message(env, chat, error).catch(() =>
+          message(env, m.from.id, error).catch(() => {}),
+        );
+      }
+      await storage.put(logKey, chat);
+      return message(env, chat, "Группа контроля успешно подключена");
+  }
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
@@ -36,14 +104,8 @@ export default {
     if (!["/setup", "/telegram"].includes(url.pathname))
       return response("SIM FTCL-3", 404);
     if (req.method !== "POST") return response("Требуется POST", 405);
-    if (
-      !env.BOT_TOKEN ||
-      !env.GEMINI_API_KEY ||
-      !env.LOG_CHAT_ID ||
-      !env.ADMIN_IDS ||
-      !/^[-\w]{32,256}$/.test(env.WEBHOOK_SECRET || "")
-    )
-      return response("Проверьте переменные Worker", 503);
+    const invalid = invalidVariable(env);
+    if (invalid) return response(invalid, 503);
     try {
       if (url.pathname === "/setup") {
         if (
@@ -79,14 +141,26 @@ export default {
         m = u.message;
       if (
         !Number.isSafeInteger(u.update_id) ||
-        m?.chat?.type !== "private" ||
-        !Number.isSafeInteger(m.from?.id) ||
-        m.from.id !== m.chat.id ||
+        !Number.isSafeInteger(m?.from?.id) ||
+        !Number.isSafeInteger(m.chat?.id) ||
         m.from.is_bot ||
-        !(m.text || m.document)
+        m.sender_chat
       )
         return response("OK");
-      const stub = env.INBOX.get(env.INBOX.idFromName(String(m.from.id)));
+
+      const command = controlCommand(m.text);
+      const privateChat = m.chat.type === "private" && m.from.id === m.chat.id;
+      const group = ["group", "supergroup"].includes(m.chat.type);
+      if (command) {
+        if (!(group || privateChat)) return response("OK");
+        if (!allowed(env, m.from.id)) return response("OK");
+      } else if (!privateChat || !(m.text || m.document)) {
+        return response("OK");
+      }
+
+      const stub = command
+        ? settings(env)
+        : env.INBOX.get(env.INBOX.idFromName(String(m.from.id)));
       return await stub.fetch("https://inbox/enqueue", {
         method: "POST",
         body: JSON.stringify(u),
@@ -104,6 +178,8 @@ export class Inbox {
     this.env = env;
   }
   async fetch(req) {
+    if (req.method === "GET" && new URL(req.url).pathname === "/log")
+      return Response.json((await this.s.get(logKey)) ?? null);
     const u = await req.json(),
       now = Date.now();
     return this.s.transaction(async (tx) => {
@@ -142,9 +218,9 @@ export class Inbox {
       return { m, id };
     });
     if (work?.interrupted) {
-      const { id, user } = work.interrupted;
+      const { id, user, log } = work.interrupted;
       await Promise.allSettled(
-        [user, this.env.LOG_CHAT_ID].map((chat) =>
+        [user, ...(log == null ? [] : [log])].map((chat) =>
           message(
             this.env,
             chat,
@@ -154,7 +230,17 @@ export class Inbox {
       );
     } else if (work) {
       try {
-        await processUpdate(this.env, s, work.m, work.id);
+        const command = controlCommand(work.m.text);
+        if (command) {
+          if (allowed(this.env, work.m.from.id))
+            await manageLog(this.env, s, work.m, command);
+        } else {
+          const result = await settings(this.env).fetch("https://inbox/log");
+          if (!result.ok) throw Error("settings");
+          const log = await result.json();
+          await s.put("running", { id: work.id, user: work.m.from.id, log });
+          await processUpdate(this.env, s, work.m, work.id, log);
+        }
       } finally {
         await s.transaction(async (tx) => {
           await tx.delete("running");

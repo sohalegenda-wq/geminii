@@ -11,7 +11,7 @@ const notice =
 const help =
   "Отправьте /sim или /check и шаблон со следующей строки. Для длинного текста приложите TXT в UTF-8 до 128 КиБ с подписью /sim или /check. Можно нажать кнопку и ответить на сообщение бота.\n\n" +
   notice;
-const allowed = (env, id) =>
+export const allowed = (env, id) =>
   String(env.ADMIN_IDS || "")
     .split(",")
     .some((x) => x.trim() === String(id));
@@ -20,9 +20,8 @@ const digest = async (bytes) =>
     new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
     (b) => b.toString(16).padStart(2, "0"),
   ).join("");
-export async function processUpdate(env, storage, m, id) {
+export async function processUpdate(env, storage, m, id, log) {
   const user = m.from.id,
-    log = env.LOG_CHAT_ID,
     input = m.text ?? m.caption ?? "";
   const menu = {
     keyboard: [
@@ -37,13 +36,16 @@ export async function processUpdate(env, storage, m, id) {
       user,
       allowed(env, user)
         ? "Админ-панель SIM FTCL-3\nГруппа контроля: " +
-            log +
+            (log ?? "не подключена") +
             "\nМодель: " +
             (env.GEMINI_MODEL || "gemini-3.8-flash") +
             "\nОригиналы, решения проверки и протоколы публикуются в группе. Для повторной проверки нужен новый шаблон."
         : "Доступ только для администратора.",
     );
-  if (input === sim || input === check)
+  const unavailable =
+    "Группа контроля не подключена. Для запуска администратор должен отправить /setlog в группе.";
+  if (input === sim || input === check) {
+    if (log == null) return message(env, user, unavailable);
     return message(
       env,
       user,
@@ -52,6 +54,7 @@ export async function processUpdate(env, storage, m, id) {
         notice,
       { reply_markup: { force_reply: true } },
     );
+  }
   const cmd = /^\/(sim|check)(?:@[\w]+)?(?:\r?\n|[ \t]|$)/.exec(input);
   const reply = m.reply_to_message;
   const mode =
@@ -60,6 +63,7 @@ export async function processUpdate(env, storage, m, id) {
       reply.from.id === Number(env.BOT_TOKEN.split(":")[0]) &&
       /^(SIM|CHECK) ·/.exec(reply.text)?.[1]?.toLowerCase());
   if (!mode) return message(env, user, help, { reply_markup: menu });
+  if (log == null) return message(env, user, unavailable);
   const now = Date.now();
   let original;
   try {
