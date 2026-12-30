@@ -61,7 +61,7 @@ test("request is not sent to Gemini if the admin group is missing", async (t) =>
     sent.push(url);
     return Response.json({ ok: true, result: true });
   });
-  await chatWithGemini(env, new Map(), {
+  await chatWithGemini(env, {
     message: { text: "Привет", from: { id: 8 } },
   }, null);
   assert.equal(mock.mock.callCount(), 1);
@@ -74,7 +74,7 @@ test("start gives a short introduction without calling Gemini", async (t) => {
     sent.push(JSON.parse(options.body));
     return Response.json({ ok: true, result: true });
   });
-  await chatWithGemini(env, new Map(), {
+  await chatWithGemini(env, {
     message: { text: "/start", from: { id: 8 } },
   }, -1005);
   assert.equal(sent.length, 1);
