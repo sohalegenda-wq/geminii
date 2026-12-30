@@ -2,7 +2,7 @@ import { deliver, message } from "./telegram.js";
 
 const MODEL = "gemini-2.5-flash";
 
-export async function chatWithGemini(env, state, update, log) {
+export async function chatWithGemini(env, update, log) {
   const incoming = update.message;
   const user = incoming.from.id;
   const text = incoming.text?.trim();
