@@ -1,5 +1,6 @@
-import { allowed } from "./bot.js";
-import { api, file, message } from "./telegram.js";
+import { api, message } from "./telegram.js";
+
+export const allowed = (env, id) => String(env.ADMIN_IDS || "").split(",").some((x) => x.trim() === String(id));
 
 export const logKey = "logChatId";
 export const controlCommand = (text) =>
@@ -49,22 +50,7 @@ export async function manageLog(env, storage, m, command) {
     case "setlog":
       if (!["group", "supergroup"].includes(m.chat.type))
         return message(env, chat, "Отправьте /setlog в группе контроля.");
-      try {
-        await message(env, chat, "Проверка подключения Gemini.");
-        await file(
-          env,
-          chat,
-          "Проверка подключения Gemini.",
-          "gemini-check.txt",
-          "Проверка группы",
-        );
-      } catch {
-        const error =
-          "Группа не подключена. Разрешите боту отправлять сообщения и документы и повторите /setlog.";
-        return message(env, chat, error).catch(() =>
-          message(env, m.from.id, error).catch(() => {}),
-        );
-      }
+      await message(env, chat, "Группа администраторов подключена.");
       await storage.put(logKey, chat);
       return message(env, chat, "Группа контроля успешно подключена");
   }
