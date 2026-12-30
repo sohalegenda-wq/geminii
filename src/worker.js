@@ -1,8 +1,7 @@
 import { api, message } from "./telegram.js";
-import { allowed } from "./bot.js";
 import { chatWithGemini } from "./gemini-chat.js";
 import {
-  controlCommand, invalidVariable, logKey, manageLog, routeUpdate,
+  allowed, controlCommand, invalidVariable, logKey, manageLog, routeUpdate,
 } from "./updates.js";
 
 const response = (text, status = 200, headers = {}) =>
@@ -88,7 +87,7 @@ export default {
           "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
       });
     if (!["/setup", "/telegram"].includes(url.pathname))
-      return response("SIM FTCL-3", 404);
+      return response("Gemini", 404);
     if (req.method !== "POST") return response("Требуется POST", 405);
     const invalid = invalidVariable(env);
     if (invalid) return response(invalid, 503);
@@ -172,7 +171,7 @@ export class Inbox {
           message(
             this.env,
             chat,
-            "FTCL-" + id + " · Выполнение прервано. Повторный запуск отключён.",
+            "Запрос прерван. Повторная отправка не выполнена.",
           ),
         ),
       );
