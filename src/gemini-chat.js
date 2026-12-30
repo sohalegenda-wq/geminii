@@ -10,7 +10,7 @@ async function generate(env, contents) {
     encodeURIComponent(model) +
     ":generateContent";
 
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 2; attempt++) {
     let response;
     try {
       response = await fetch(url, {
@@ -19,12 +19,12 @@ async function generate(env, contents) {
           "content-type": "application/json",
           "x-goog-api-key": env.GEMINI_API_KEY,
         },
-        body: JSON.stringify({ contents }),
-        signal: AbortSignal.timeout(55000),
+        body: JSON.stringify({ contents, generationConfig: { maxOutputTokens: 1536 } }),
+        signal: AbortSignal.timeout(25000),
       });
     } catch (error) {
-      if (attempt < 2) {
-        await wait(700 * (attempt + 1));
+      if (attempt < 1) {
+        await wait(400);
         continue;
       }
       return {
@@ -61,7 +61,7 @@ async function generate(env, contents) {
       data?.error?.message || raw || "Empty API error response",
     ).slice(0, 700);
 
-    if ((response.status === 429 || response.status >= 500) && attempt < 2) {
+    if ((response.status === 429 || response.status >= 500) && attempt < 1) {
       await wait(700 * (attempt + 1));
       continue;
     }
@@ -95,11 +95,9 @@ export async function chatWithGemini(env, state, update, log) {
     text,
   ].join("\n");
 
-  try {
-    await deliver(env, log, sender, "Запрос пользователя " + user);
-  } catch {
-    return message(env, user, "Не удалось передать запрос администраторам. Попробуй позже.");
-  }
+  // Log the request in parallel so Telegram logging does not delay generation.
+  const logPromise = deliver(env, log, sender, "Запрос пользователя " + user)
+    .catch(() => null);
 
   const historyKey = "chat-history:" + user;
   const history = (await state.get(historyKey)) ?? [];
@@ -112,6 +110,7 @@ export async function chatWithGemini(env, state, update, log) {
   ];
 
   const result = await generate(env, contents);
+  await logPromise;
   if (!result.answer) {
     const diagnostic = [
       "Ошибка Gemini API",
@@ -129,7 +128,7 @@ export async function chatWithGemini(env, state, update, log) {
     if (result.status === 429)
       return message(env, user, "Gemini временно ограничила запросы. Попробуй позже.");
     if (result.status >= 500)
-      return message(env, user, "Сервер Gemini временно не отвечает (HTTP " + result.status + "). Запрос автоматически повторён 3 раза.");
+      return message(env, user, "Сервер Gemini временно не отвечает (HTTP " + result.status + "). Запрос автоматически повторён один раз.");
     return message(env, user, "Gemini не смогла обработать запрос. Администратор получил код ошибки.");
   }
 
