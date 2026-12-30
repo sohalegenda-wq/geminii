@@ -4,7 +4,7 @@ export const allowed = (env, id) => String(env.ADMIN_IDS || "").split(",").some(
 
 export const logKey = "logChatId";
 export const controlCommand = (text) =>
-  /^\/(setlog|removelog|chatid|status)(?:@([\w]+))?$/i.exec(text?.trim() ?? "");
+  /^\/setlog(?:@([\w]+))?$/i.exec(text?.trim() ?? "");
 
 export function invalidVariable(env, { webhook = true } = {}) {
   const variables = [
@@ -32,28 +32,10 @@ export async function manageLog(env, storage, m, command) {
     const bot = await api(env, "getMe", {});
     if (username.toLowerCase() !== bot.username?.toLowerCase()) return;
   }
-  switch (name.toLowerCase()) {
-    case "chatid":
-      return message(env, chat, "ID текущего чата: " + chat);
-    case "status": {
-      const log = await storage.get(logKey);
-      return message(env, chat, log == null
-        ? "Бот работает. Группа контроля не подключена."
-        : "Бот работает. Группа контроля подключена: " + log);
-    }
-    case "removelog": {
-      const removed = await storage.delete(logKey);
-      return message(env, chat, removed
-        ? "Группа контроля отключена"
-        : "Группа контроля не подключена");
-    }
-    case "setlog":
-      if (!["group", "supergroup"].includes(m.chat.type))
-        return message(env, chat, "Отправьте /setlog в группе контроля.");
-      await message(env, chat, "Группа администраторов подключена.");
-      await storage.put(logKey, chat);
-      return message(env, chat, "Группа контроля успешно подключена");
-  }
+  if (!["group", "supergroup"].includes(m.chat.type))
+    return message(env, chat, "Отправьте /setlog в группе администраторов.");
+  await storage.put(logKey, chat);
+  return message(env, chat, "Группа администраторов подключена.");
 }
 
 export function routeUpdate(env, update) {
