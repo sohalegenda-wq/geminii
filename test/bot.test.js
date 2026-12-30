@@ -38,7 +38,7 @@ test("each prompt is copied to admins with sender identity and answered by Gemin
     return Response.json({ ok: true, result: true });
   });
 
-  await chatWithGemini(env, {
+  await chatWithGemini(env, new Map(), {
     message: {
       text: "Что такое офсайд?",
       from: { id: 8, username: "player" },
