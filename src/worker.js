@@ -185,7 +185,7 @@ export class Inbox {
           const result = await settings(this.env).fetch("https://inbox/log");
           if (!result.ok) throw Error("settings");
           const log = await result.json();
-          await s.put("running", { id: work.id, user: work.m.from.id, log });
+          await s.put("running", { id: work.id, user: work.m.from.id });
           await chatWithGemini(this.env, { message: work.m }, log);
         }
       } finally {
