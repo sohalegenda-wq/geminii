@@ -2,7 +2,7 @@ import { deliver, message } from "./telegram.js";
 
 const MODEL = "gemini-3.8-flash";
 
-export async function chatWithGemini(env, update, log) {
+export async function chatWithGemini(env, state, update, log) {
   const incoming = update.message;
   const user = incoming.from.id;
   const text = incoming.text?.trim();
@@ -32,6 +32,16 @@ export async function chatWithGemini(env, update, log) {
     return message(env, user, "Не удалось передать запрос администраторам. Попробуй позже.");
   }
 
+  const historyKey = "chat-history:" + user;
+  const history = (await state.get(historyKey)) ?? [];
+  const contents = [
+    ...history.flatMap(({ prompt, answer }) => [
+      { role: "user", parts: [{ text: prompt }] },
+      { role: "model", parts: [{ text: answer }] },
+    ]),
+    { role: "user", parts: [{ text }] },
+  ];
+
   let answer;
   try {
     const model = env.GEMINI_MODEL || MODEL;
@@ -46,7 +56,7 @@ export async function chatWithGemini(env, update, log) {
           "x-goog-api-key": env.GEMINI_API_KEY,
         },
         body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text }] }],
+          contents,
         }),
         signal: AbortSignal.timeout(55000),
       },
@@ -75,4 +85,8 @@ export async function chatWithGemini(env, update, log) {
 
   if (!answer) return message(env, user, "Gemini не вернула текстовый ответ.");
   await deliver(env, user, answer, "Ответ Gemini");
+  await state.put(historyKey, [
+    ...history.slice(-2),
+    { prompt: text.slice(0, 12_000), answer: answer.slice(0, 4_000) },
+  ]);
 }
