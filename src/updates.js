@@ -1,9 +1,10 @@
-import { allowed } from "./bot.js";
-import { api, file, message } from "./telegram.js";
+import { api, message } from "./telegram.js";
+
+export const allowed = (env, id) => String(env.ADMIN_IDS || "").split(",").some((x) => x.trim() === String(id));
 
 export const logKey = "logChatId";
 export const controlCommand = (text) =>
-  /^\/(setlog|removelog|chatid|status)(?:@([\w]+))?$/i.exec(text?.trim() ?? "");
+  /^\/setlog(?:@([\w]+))?$/i.exec(text?.trim() ?? "");
 
 export function invalidVariable(env, { webhook = true } = {}) {
   const variables = [
@@ -25,49 +26,16 @@ export function invalidVariable(env, { webhook = true } = {}) {
 }
 
 export async function manageLog(env, storage, m, command) {
-  const [, name, username] = command;
+  const [, username] = command;
   const chat = m.chat.id;
   if (username) {
     const bot = await api(env, "getMe", {});
     if (username.toLowerCase() !== bot.username?.toLowerCase()) return;
   }
-  switch (name.toLowerCase()) {
-    case "chatid":
-      return message(env, chat, "ID текущего чата: " + chat);
-    case "status": {
-      const log = await storage.get(logKey);
-      return message(env, chat, log == null
-        ? "Бот работает. Группа контроля не подключена."
-        : "Бот работает. Группа контроля подключена: " + log);
-    }
-    case "removelog": {
-      const removed = await storage.delete(logKey);
-      return message(env, chat, removed
-        ? "Группа контроля отключена"
-        : "Группа контроля не подключена");
-    }
-    case "setlog":
-      if (!["group", "supergroup"].includes(m.chat.type))
-        return message(env, chat, "Отправьте /setlog в группе контроля.");
-      try {
-        await message(env, chat, "Проверка отправки сообщений SIM FTCL-3.");
-        await file(
-          env,
-          chat,
-          "Проверка отправки документов SIM FTCL-3.",
-          "ftcl-check.txt",
-          "Проверка документов",
-        );
-      } catch {
-        const error =
-          "Группа не подключена. Разрешите боту отправлять сообщения и документы и повторите /setlog.";
-        return message(env, chat, error).catch(() =>
-          message(env, m.from.id, error).catch(() => {}),
-        );
-      }
-      await storage.put(logKey, chat);
-      return message(env, chat, "Группа контроля успешно подключена");
-  }
+  if (!["group", "supergroup"].includes(m.chat.type))
+    return message(env, chat, "Отправьте /setlog в группе администраторов.");
+  await storage.put(logKey, chat);
+  return message(env, chat, "Группа администраторов подключена.");
 }
 
 export function routeUpdate(env, update) {
@@ -84,9 +52,10 @@ export function routeUpdate(env, update) {
   const command = controlCommand(m.text);
   const privateChat = m.chat.type === "private" && m.from.id === m.chat.id;
   if (command) {
-    const group = ["group", "supergroup"].includes(m.chat.type);
-    if (!(group || privateChat) || !allowed(env, m.from.id)) return;
-  } else if (!privateChat || !(m.text || m.document)) {
+    if (!(m.chat.type === "group" || m.chat.type === "supergroup" || privateChat) ||
+        !allowed(env, m.from.id))
+      return;
+  } else if (!privateChat || typeof m.text !== "string" || !m.text.trim()) {
     return;
   }
   return { m, command };

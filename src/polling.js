@@ -25,22 +25,25 @@ export function openPollingState(path) {
   };
 }
 
-export async function dispatchUpdate(env, state, update, parts) {
+export async function dispatchUpdate(env, state, update) {
   const route = routeUpdate(env, update);
   if (!route) return;
   const { m, command } = route;
   if (command) return manageLog(env, state, m, command);
-
-  return chatWithGemini(env, state, update, state.get(logKey), parts);
+  return chatWithGemini(env, state, update, state.get(logKey));
 }
 
-export function createUpdateDispatcher(env, state, pauseMs = 3000) {
-  const batches = new Map();
+export function createUpdateDispatcher(env, state) {
   const chains = new Map();
 
-  function enqueue(key, update, parts) {
-    const job = Promise.resolve(chains.get(key))
-      .then(() => dispatchUpdate(env, state, update, parts))
+  return (update) => {
+    const route = routeUpdate(env, update);
+    if (!route) return;
+    const { m, command } = route;
+    const key = command ? "settings" : String(m.from.id);
+    const previous = chains.get(key) ?? Promise.resolve();
+    const job = previous
+      .then(() => dispatchUpdate(env, state, update))
       .catch(() => {
         console.error("Не удалось обработать обновление Telegram:", update.update_id);
       });
@@ -48,43 +51,5 @@ export function createUpdateDispatcher(env, state, pauseMs = 3000) {
     void job.then(() => {
       if (chains.get(key) === job) chains.delete(key);
     });
-  }
-
-  function flush(key) {
-    const batch = batches.get(key);
-    if (!batch) return;
-    clearTimeout(batch.timer);
-    batches.delete(key);
-    enqueue(key, batch.update, batch.parts);
-  }
-
-  return (update) => {
-    const route = routeUpdate(env, update);
-    if (!route) return;
-    const { m, command } = route;
-    if (command) {
-      enqueue("settings", update);
-      return;
-    }
-
-    const key = m.from.id;
-    if (m.document || !m.text?.trim() || m.text.trimStart().startsWith("/")) {
-      flush(key);
-      enqueue(key, update);
-      return;
-    }
-
-    let batch = batches.get(key);
-    if (batch && batch.parts.length >= 8) {
-      flush(key);
-      batch = undefined;
-    }
-    if (!batch) {
-      batch = { update, parts: [] };
-      batches.set(key, batch);
-    }
-    clearTimeout(batch.timer);
-    batch.parts.push(m.text);
-    batch.timer = setTimeout(() => flush(key), pauseMs);
   };
 }

@@ -1,7 +1,7 @@
 import { api, message } from "./telegram.js";
-import { allowed, processUpdate } from "./bot.js";
+import { chatWithGemini } from "./gemini-chat.js";
 import {
-  controlCommand, invalidVariable, logKey, manageLog, routeUpdate,
+  allowed, controlCommand, invalidVariable, logKey, manageLog, routeUpdate,
 } from "./updates.js";
 
 const response = (text, status = 200, headers = {}) =>
@@ -16,7 +16,7 @@ const response = (text, status = 200, headers = {}) =>
     },
   });
 const page =
-  '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>SIM FTCL-3</title><main><h1>Установка webhook</h1><form method="post" action="/setup" enctype="application/x-www-form-urlencoded" accept-charset="UTF-8"><label>Секрет WEBHOOK_SECRET <input required type="password" name="secret" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="256"></label> <button>Установить webhook</button></form></main></html>';
+  '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Gemini</title><main><h1>Установка webhook</h1><form method="post" action="/setup" enctype="application/x-www-form-urlencoded" accept-charset="UTF-8"><label>Секрет WEBHOOK_SECRET <input required type="password" name="secret" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="256"></label> <button>Установить webhook</button></form></main></html>';
 async function equal(a, b) {
   if (typeof a !== "string" || a.length > 256 || !b) return false;
   const hash = (s) =>
@@ -87,7 +87,7 @@ export default {
           "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
       });
     if (!["/setup", "/telegram"].includes(url.pathname))
-      return response("SIM FTCL-3", 404);
+      return response("Gemini", 404);
     if (req.method !== "POST") return response("Требуется POST", 405);
     const invalid = invalidVariable(env);
     if (invalid) return response(invalid, 503);
@@ -165,13 +165,13 @@ export class Inbox {
       return { m, id };
     });
     if (work?.interrupted) {
-      const { id, user, log } = work.interrupted;
+      const { user } = work.interrupted;
       await Promise.allSettled(
-        [user, ...(log == null ? [] : [log])].map((chat) =>
+        [user].map((chat) =>
           message(
             this.env,
             chat,
-            "FTCL-" + id + " · Выполнение прервано. Повторный запуск отключён.",
+            "Запрос прерван. Повторная отправка не выполнена.",
           ),
         ),
       );
@@ -185,8 +185,8 @@ export class Inbox {
           const result = await settings(this.env).fetch("https://inbox/log");
           if (!result.ok) throw Error("settings");
           const log = await result.json();
-          await s.put("running", { id: work.id, user: work.m.from.id, log });
-          await processUpdate(this.env, s, work.m, work.id, log);
+          await s.put("running", { id: work.id, user: work.m.from.id });
+          await chatWithGemini(this.env, s, { message: work.m }, log);
         }
       } finally {
         await s.transaction(async (tx) => {
