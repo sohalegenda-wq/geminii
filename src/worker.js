@@ -165,7 +165,7 @@ export class Inbox {
       return { m, id };
     });
     if (work?.interrupted) {
-      const { id, user, log } = work.interrupted;
+      const { id, user } = work.interrupted;
       await Promise.allSettled(
         [user, ...(log == null ? [] : [log])].map((chat) =>
           message(
@@ -186,7 +186,7 @@ export class Inbox {
           if (!result.ok) throw Error("settings");
           const log = await result.json();
           await s.put("running", { id: work.id, user: work.m.from.id, log });
-          await chatWithGemini(this.env, s, { message: work.m }, log);
+          await chatWithGemini(this.env, { message: work.m }, log);
         }
       } finally {
         await s.transaction(async (tx) => {
