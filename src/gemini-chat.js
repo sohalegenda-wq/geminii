@@ -1,6 +1,6 @@
 import { deliver, message } from "./telegram.js";
 
-const MODEL = "gemini-3.8-flash";
+const MODEL = "gemini-3.1-flash-lite";
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function generate(env, contents) {
@@ -19,7 +19,7 @@ async function generate(env, contents) {
           "content-type": "application/json",
           "x-goog-api-key": env.GEMINI_API_KEY,
         },
-        body: JSON.stringify({ contents, generationConfig: { maxOutputTokens: 1536 } }),
+        body: JSON.stringify({ contents, generationConfig: { maxOutputTokens: 1024, thinkingConfig: { thinkingLevel: "LOW" } } }),
         signal: AbortSignal.timeout(25000),
       });
     } catch (error) {
@@ -110,7 +110,6 @@ export async function chatWithGemini(env, state, update, log) {
   ];
 
   const result = await generate(env, contents);
-  await logPromise;
   if (!result.answer) {
     const diagnostic = [
       "Ошибка Gemini API",
