@@ -26,7 +26,7 @@ export function invalidVariable(env, { webhook = true } = {}) {
 }
 
 export async function manageLog(env, storage, m, command) {
-  const [, name, username] = command;
+  const [, username] = command;
   const chat = m.chat.id;
   if (username) {
     const bot = await api(env, "getMe", {});
