@@ -1,6 +1,6 @@
 import { deliver, message } from "./telegram.js";
 
-const MODEL = "gemini-2.5-flash";
+const MODEL = "gemini-3.8-flash";
 
 export async function chatWithGemini(env, update, log) {
   const incoming = update.message;
