@@ -50,13 +50,13 @@ export async function manageLog(env, storage, m, command) {
       if (!["group", "supergroup"].includes(m.chat.type))
         return message(env, chat, "Отправьте /setlog в группе контроля.");
       try {
-        await message(env, chat, "Проверка отправки сообщений SIM FTCL-3.");
+        await message(env, chat, "Проверка подключения Gemini.");
         await file(
           env,
           chat,
-          "Проверка отправки документов SIM FTCL-3.",
-          "ftcl-check.txt",
-          "Проверка документов",
+          "Проверка подключения Gemini.",
+          "gemini-check.txt",
+          "Проверка группы",
         );
       } catch {
         const error =
@@ -84,9 +84,10 @@ export function routeUpdate(env, update) {
   const command = controlCommand(m.text);
   const privateChat = m.chat.type === "private" && m.from.id === m.chat.id;
   if (command) {
-    const group = ["group", "supergroup"].includes(m.chat.type);
-    if (!(group || privateChat) || !allowed(env, m.from.id)) return;
-  } else if (!privateChat || !(m.text || m.document)) {
+    if (!(m.chat.type === "group" || m.chat.type === "supergroup" || privateChat) ||
+        !allowed(env, m.from.id))
+      return;
+  } else if (!privateChat || typeof m.text !== "string" || !m.text.trim()) {
     return;
   }
   return { m, command };
