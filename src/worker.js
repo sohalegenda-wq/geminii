@@ -165,9 +165,9 @@ export class Inbox {
       return { m, id };
     });
     if (work?.interrupted) {
-      const { id, user } = work.interrupted;
+      const { user } = work.interrupted;
       await Promise.allSettled(
-        [user, ...(log == null ? [] : [log])].map((chat) =>
+        [user].map((chat) =>
           message(
             this.env,
             chat,
