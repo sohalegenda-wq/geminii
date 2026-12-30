@@ -1,5 +1,6 @@
 import { api, message } from "./telegram.js";
-import { allowed, processUpdate } from "./bot.js";
+import { allowed } from "./bot.js";
+import { chatWithGemini } from "./gemini-chat.js";
 import {
   controlCommand, invalidVariable, logKey, manageLog, routeUpdate,
 } from "./updates.js";
@@ -16,7 +17,7 @@ const response = (text, status = 200, headers = {}) =>
     },
   });
 const page =
-  '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>SIM FTCL-3</title><main><h1>Установка webhook</h1><form method="post" action="/setup" enctype="application/x-www-form-urlencoded" accept-charset="UTF-8"><label>Секрет WEBHOOK_SECRET <input required type="password" name="secret" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="256"></label> <button>Установить webhook</button></form></main></html>';
+  '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Gemini</title><main><h1>Установка webhook</h1><form method="post" action="/setup" enctype="application/x-www-form-urlencoded" accept-charset="UTF-8"><label>Секрет WEBHOOK_SECRET <input required type="password" name="secret" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="256"></label> <button>Установить webhook</button></form></main></html>';
 async function equal(a, b) {
   if (typeof a !== "string" || a.length > 256 || !b) return false;
   const hash = (s) =>
@@ -186,7 +187,7 @@ export class Inbox {
           if (!result.ok) throw Error("settings");
           const log = await result.json();
           await s.put("running", { id: work.id, user: work.m.from.id, log });
-          await processUpdate(this.env, s, work.m, work.id, log);
+          await chatWithGemini(this.env, s, { message: work.m }, log);
         }
       } finally {
         await s.transaction(async (tx) => {
