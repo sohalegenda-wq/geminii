@@ -1,4 +1,4 @@
-import { deliver, message } from "./telegram.js";
+import { deliver, file, message } from "./telegram.js";
 
 const MODEL = "gemini-3.1-flash-lite";
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -131,7 +131,7 @@ export async function chatWithGemini(env, state, update, log) {
     return message(env, user, "Gemini не смогла обработать запрос. Администратор получил код ошибки.");
   }
 
-  await deliver(env, user, result.answer, "Ответ Gemini");
+  await file(env, user, new TextEncoder().encode(result.answer), "ответ-gemini.txt", "Ответ Gemini");
   await state.put(historyKey, [
     ...history.slice(-2),
     { prompt: text.slice(0, 12_000), answer: result.answer.slice(0, 4_000) },
