@@ -1,64 +1,68 @@
-import { file, message } from "./telegram.js";
+import { deliver, message } from "./telegram.js";
 
-const notice =
-  "Напиши вопрос обычным текстом. Запросы отправляются Gemini, а копии видят участники группы контроля. Gemini получает также несколько последних сообщений из этой лички. Не отправляй пароли и личные данные.";
+const MODEL = "gemini-2.5-flash";
 
-export async function chatWithGemini(env, state, update, log, parts = [update.message.text]) {
-  const { message: incoming } = update;
+export async function chatWithGemini(env, state, update, log) {
+  const incoming = update.message;
   const user = incoming.from.id;
-  const text = incoming.text;
-  const informed = "chat-notice:" + user;
+  const text = incoming.text?.trim();
 
-  if (incoming.document || !text?.trim())
-    return message(env, user, "Отправь вопрос текстом.");
-  if (/^\/start(?:@[\w]+)?(?:\s|$)/i.test(text) || !state.get(informed)) {
-    await message(env, user, notice, { reply_markup: { remove_keyboard: true } });
-    state.put(informed, true);
-    return;
-  }
-  if (text.trimStart().startsWith("/"))
-    return message(env, user, "Просто напиши вопрос текстом.");
+  if (!text) return;
+  if (/^\/start(?:@[\w]+)?(?:\s|$)/i.test(text))
+    return message(
+      env,
+      user,
+      "Привет! Я Gemini. Напиши мне любой вопрос. Твои сообщения также видны администраторам бота.",
+    );
+
   if (log == null)
-    return message(env, user, "Чат пока недоступен. Администратору нужно подключить группу через /setlog.");
+    return message(env, user, "Бот пока не настроен. Администратор должен подключить группу.");
+
+  const sender = [
+    "Новый запрос Gemini",
+    "Пользователь: " + (incoming.from.username ? "@" + incoming.from.username : [incoming.from.first_name, incoming.from.last_name].filter(Boolean).join(" ") || "без имени"),
+    "Telegram ID: " + user,
+    "",
+    text,
+  ].join("\n");
 
   try {
-    for (const part of parts)
-      await message(env, log, part, { link_preview_options: { is_disabled: true } });
+    await deliver(env, log, sender, "Запрос пользователя " + user);
   } catch {
-    return message(env, user, "Не удалось отправить запрос в группу контроля. Попробуй позже.");
+    return message(env, user, "Не удалось передать запрос администраторам. Попробуй позже.");
   }
 
-  const historyKey = "chat-history:" + user;
-  const history = state.get(historyKey) ?? [];
-  const prompt = parts.join("\n\n");
-  const contents = [
-    ...history.flatMap(({ prompt, answer }) => [
-      { role: "user", parts: [{ text: prompt }] },
-      { role: "model", parts: [{ text: answer }] },
-    ]),
-    { role: "user", parts: [{ text: prompt }] },
-  ];
   let answer;
   try {
+    const model = env.GEMINI_MODEL || MODEL;
     const response = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+      "https://generativelanguage.googleapis.com/v1beta/models/" +
+        encodeURIComponent(model) +
+        ":generateContent",
       {
         method: "POST",
-        headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
-        body: JSON.stringify({ contents }),
+        headers: {
+          "content-type": "application/json",
+          "x-goog-api-key": env.GEMINI_API_KEY,
+        },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text }] }],
+        }),
         signal: AbortSignal.timeout(55000),
       },
     );
+
     if (response.status === 429)
-      return message(env, user, "Gemini достигла лимита запросов. Попробуй позже.");
+      return message(env, user, "Gemini временно перегружена. Попробуй позже.");
     if (response.status === 401 || response.status === 403)
-      return message(env, user, "Gemini отклонила доступ. Администратору нужно проверить ключ API и доступ к модели.");
+      return message(env, user, "Gemini отклонила доступ. Администратору нужно проверить API-ключ.");
     if (response.status === 404)
-      return message(env, user, "Модель Gemini 3.5 Flash-Lite недоступна для этого проекта.");
+      return message(env, user, "Выбранная модель Gemini недоступна.");
     if (response.status === 400)
-      return message(env, user, "Gemini отклонила запрос. Попробуй сократить или переформулировать текст.");
+      return message(env, user, "Gemini не приняла запрос. Попробуй переформулировать его.");
     if (!response.ok)
-      return message(env, user, "Gemini вернула ошибку сервера. Попробуй позже.");
+      return message(env, user, "Ошибка сервера Gemini. Попробуй позже.");
+
     const candidate = (await response.json()).candidates?.[0];
     answer = candidate?.content?.parts
       ?.filter((part) => !part.thought && typeof part.text === "string")
@@ -66,14 +70,9 @@ export async function chatWithGemini(env, state, update, log, parts = [update.me
       .join("")
       .trim();
   } catch {
-    return message(env, user, "Не удалось дождаться ответа Gemini. Попробуй позже.");
+    return message(env, user, "Не удалось получить ответ Gemini. Попробуй позже.");
   }
 
   if (!answer) return message(env, user, "Gemini не вернула текстовый ответ.");
-  if (answer.length <= 3900) await message(env, user, answer);
-  else await file(env, user, answer, "gemini.txt", "Ответ Gemini");
-  state.put(historyKey, [
-    ...history.slice(-2),
-    { prompt: prompt.slice(0, 12_000), answer: answer.slice(0, 4_000) },
-  ]);
+  await deliver(env, user, answer, "Ответ Gemini");
 }
