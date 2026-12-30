@@ -31,7 +31,7 @@ export async function dispatchUpdate(env, state, update, parts) {
   const { m, command } = route;
   if (command) return manageLog(env, state, m, command);
 
-  return chatWithGemini(env, state, update, state.get(logKey), parts);
+  return chatWithGemini(env, update, state.get(logKey));
 }
 
 export function createUpdateDispatcher(env, state, pauseMs = 3000) {
