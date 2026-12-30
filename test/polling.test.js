@@ -14,7 +14,7 @@ test("polling sends every user request to the admin group and Gemini", async (t)
   const prompts = [];
   t.mock.method(globalThis, "fetch", async (url, options) => {
     if (url.startsWith("https://generativelanguage.googleapis.com/")) {
-      prompts.push(JSON.parse(options.body).contents[0].parts[0].text);
+      prompts.push(JSON.parse(options.body).contents.at(-1).parts[0].text);
       return Response.json({
         candidates: [{ content: { parts: [{ text: "Ответ" }] } }],
       });
