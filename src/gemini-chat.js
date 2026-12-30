@@ -1,6 +1,75 @@
 import { deliver, message } from "./telegram.js";
 
 const MODEL = "gemini-3.8-flash";
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function generate(env, contents) {
+  const model = env.GEMINI_MODEL || MODEL;
+  const url =
+    "https://generativelanguage.googleapis.com/v1beta/models/" +
+    encodeURIComponent(model) +
+    ":generateContent";
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let response;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-goog-api-key": env.GEMINI_API_KEY,
+        },
+        body: JSON.stringify({ contents }),
+        signal: AbortSignal.timeout(55000),
+      });
+    } catch (error) {
+      if (attempt < 2) {
+        await wait(700 * (attempt + 1));
+        continue;
+      }
+      return {
+        error: "network",
+        detail: String(error?.name || "fetch failed").slice(0, 120),
+        model,
+      };
+    }
+
+    const raw = await response.text();
+    let data;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      data = null;
+    }
+
+    if (response.ok) {
+      const answer = data?.candidates?.[0]?.content?.parts
+        ?.filter((part) => !part.thought && typeof part.text === "string")
+        .map((part) => part.text)
+        .join("")
+        .trim();
+      return answer
+        ? { answer }
+        : {
+            error: "empty",
+            detail: data?.promptFeedback?.blockReason || "No text candidate",
+            model,
+          };
+    }
+
+    const detail = String(
+      data?.error?.message || raw || "Empty API error response",
+    ).slice(0, 700);
+
+    if ((response.status === 429 || response.status >= 500) && attempt < 2) {
+      await wait(700 * (attempt + 1));
+      continue;
+    }
+
+    return { error: "http", status: response.status, detail, model };
+  }
+  return { error: "unknown", model };
+}
 
 export async function chatWithGemini(env, state, update, log) {
   const incoming = update.message;
@@ -42,51 +111,31 @@ export async function chatWithGemini(env, state, update, log) {
     { role: "user", parts: [{ text }] },
   ];
 
-  let answer;
-  try {
-    const model = env.GEMINI_MODEL || MODEL;
-    const response = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/" +
-        encodeURIComponent(model) +
-        ":generateContent",
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-goog-api-key": env.GEMINI_API_KEY,
-        },
-        body: JSON.stringify({
-          contents,
-        }),
-        signal: AbortSignal.timeout(55000),
-      },
-    );
-
-    if (response.status === 429)
-      return message(env, user, "Gemini временно перегружена. Попробуй позже.");
-    if (response.status === 401 || response.status === 403)
+  const result = await generate(env, contents);
+  if (!result.answer) {
+    const diagnostic = [
+      "Ошибка Gemini API",
+      "Модель: " + (result.model || env.GEMINI_MODEL || MODEL),
+      "HTTP: " + (result.status ?? "нет ответа"),
+      "Причина: " + (result.detail || result.error || "unknown"),
+    ].join("\n");
+    try {
+      await deliver(env, log, diagnostic, "Диагностика Gemini");
+    } catch {}
+    if (result.status === 401 || result.status === 403)
       return message(env, user, "Gemini отклонила доступ. Администратору нужно проверить API-ключ.");
-    if (response.status === 404)
+    if (result.status === 404)
       return message(env, user, "Выбранная модель Gemini недоступна.");
-    if (response.status === 400)
-      return message(env, user, "Gemini не приняла запрос. Попробуй переформулировать его.");
-    if (!response.ok)
-      return message(env, user, "Ошибка сервера Gemini. Попробуй позже.");
-
-    const candidate = (await response.json()).candidates?.[0];
-    answer = candidate?.content?.parts
-      ?.filter((part) => !part.thought && typeof part.text === "string")
-      .map((part) => part.text)
-      .join("")
-      .trim();
-  } catch {
-    return message(env, user, "Не удалось получить ответ Gemini. Попробуй позже.");
+    if (result.status === 429)
+      return message(env, user, "Gemini временно ограничила запросы. Попробуй позже.");
+    if (result.status >= 500)
+      return message(env, user, "Сервер Gemini временно не отвечает (HTTP " + result.status + "). Запрос автоматически повторён 3 раза.");
+    return message(env, user, "Gemini не смогла обработать запрос. Администратор получил код ошибки.");
   }
 
-  if (!answer) return message(env, user, "Gemini не вернула текстовый ответ.");
-  await deliver(env, user, answer, "Ответ Gemini");
+  await deliver(env, user, result.answer, "Ответ Gemini");
   await state.put(historyKey, [
     ...history.slice(-2),
-    { prompt: text.slice(0, 12_000), answer: answer.slice(0, 4_000) },
+    { prompt: text.slice(0, 12_000), answer: result.answer.slice(0, 4_000) },
   ]);
 }
